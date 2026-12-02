@@ -15,25 +15,42 @@ import {
 
 const DISMISSED_STORAGE_KEY = "cuecloud_dismissed_announcements";
 
+function getDismissedStorageKey(userId: string) {
+  return `${DISMISSED_STORAGE_KEY}:${userId}`;
+}
+
+function readLocallyDismissedIds(userId: string | undefined): string[] {
+  if (typeof window === "undefined" || !userId) return [];
+  try {
+    const stored = window.localStorage.getItem(getDismissedStorageKey(userId));
+    const parsed: unknown = stored ? JSON.parse(stored) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 export function TenantAnnouncementCenter() {
   const { user } = useAuth();
+  const userId = user?.id;
   const [announcements, setAnnouncements] = useState<TenantAnnouncement[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pendingId, setPendingId] = useState<string | null>(null);
-  const [locallyDismissedIds, setLocallyDismissedIds] = useState<string[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const stored = window.localStorage.getItem(DISMISSED_STORAGE_KEY);
-      return stored ? JSON.parse(stored) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [pendingIds, setPendingIds] = useState<Record<string, boolean>>({});
+  const [locallyDismissedIds, setLocallyDismissedIds] = useState<string[]>(() =>
+    readLocallyDismissedIds(userId),
+  );
+
+  useEffect(() => {
+    setLocallyDismissedIds(readLocallyDismissedIds(userId));
+    setOpen(false);
+  }, [userId]);
 
   const loadAnnouncements = useCallback(async () => {
-    if (!user) return;
+    if (!userId) return;
     setLoading(true);
     setError(null);
     try {
@@ -47,7 +64,7 @@ export function TenantAnnouncementCenter() {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
     void loadAnnouncements();
@@ -61,11 +78,11 @@ export function TenantAnnouncementCenter() {
     [announcements, locallyDismissedIds],
   );
   const unreadCount = visible.filter((announcement) => !announcement.readAt).length;
-  const banner = visible.find((announcement) => !announcement.readAt) ?? visible[0];
+  const banner = visible.find((announcement) => !announcement.readAt);
 
   const markRead = async (announcement: TenantAnnouncement) => {
-    if (announcement.readAt || pendingId) return;
-    setPendingId(announcement.id);
+    if (announcement.readAt || pendingIds[announcement.id]) return;
+    setPendingIds((current) => ({ ...current, [announcement.id]: true }));
     setError(null);
     setAnnouncements((current) =>
       current.map((item) =>
@@ -84,17 +101,26 @@ export function TenantAnnouncementCenter() {
     } catch {
       // Optimistic update remains
     } finally {
-      setPendingId(null);
+      setPendingIds((current) => {
+        const next = { ...current };
+        delete next[announcement.id];
+        return next;
+      });
     }
   };
 
   const dismiss = async (announcement: TenantAnnouncement) => {
-    // Optimistically and permanently dismiss locally so it never reappears
+    // Optimistically and permanently dismiss locally for this user so it never reappears
     setLocallyDismissedIds((prev) => {
       const next = Array.from(new Set([...prev, announcement.id]));
-      try {
-        window.localStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify(next));
-      } catch {}
+      if (userId) {
+        try {
+          window.localStorage.setItem(
+            getDismissedStorageKey(userId),
+            JSON.stringify(next),
+          );
+        } catch {}
+      }
       return next;
     });
 
@@ -134,7 +160,7 @@ export function TenantAnnouncementCenter() {
             {!banner.readAt ? (
               <button
                 type="button"
-                disabled={pendingId === banner.id}
+                disabled={Boolean(pendingIds[banner.id])}
                 onClick={() => void markRead(banner)}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-md text-sky-700 hover:bg-sky-100 disabled:opacity-50"
                 title="Mark announcement as read"
@@ -145,7 +171,7 @@ export function TenantAnnouncementCenter() {
             ) : null}
             <button
               type="button"
-              disabled={pendingId === banner.id}
+              disabled={Boolean(pendingIds[banner.id])}
               onClick={() => void dismiss(banner)}
               className="inline-flex h-8 w-8 items-center justify-center rounded-md text-sky-700 hover:bg-sky-100 disabled:opacity-50"
               title="Dismiss announcement"
@@ -212,7 +238,7 @@ export function TenantAnnouncementCenter() {
                     </div>
                     <button
                       type="button"
-                      disabled={pendingId === announcement.id}
+                      disabled={Boolean(pendingIds[announcement.id])}
                       onClick={() => void dismiss(announcement)}
                       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
                       title="Dismiss announcement"
@@ -224,7 +250,7 @@ export function TenantAnnouncementCenter() {
                   {!announcement.readAt ? (
                     <button
                       type="button"
-                      disabled={pendingId === announcement.id}
+                      disabled={Boolean(pendingIds[announcement.id])}
                       onClick={() => void markRead(announcement)}
                       className="mt-3 text-xs font-medium text-sky-700 hover:text-sky-900 disabled:opacity-50"
                     >
