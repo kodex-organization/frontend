@@ -16,6 +16,8 @@ import { getCachedBranchCurrency } from "@/features/tenancy/branch-currency-cach
 import type { ActiveSession, Customer, TableOption } from "./types";
 import { addCachedTable, readCachedTables, saveCachedTables } from "./offline-tables-cache";
 import { getServerNowMs } from "./session-timing";
+import { seedInvoice } from "@/features/invoice/utils/seededInvoice";
+import type { Invoice } from "@/features/invoice/types/invoice";
 
 const request = <T>(path: string, options?: RequestInit) =>
   apiFetch<T>(path, options);
@@ -321,6 +323,8 @@ export const sessionApi = {
     branchId?: string;
     tableId: string;
     customerId?: string | null;
+    billingType?: "hourly" | "per_game";
+    gameCount?: number;
   }): Promise<ActiveSession & { offlineQueued?: boolean }> => {
     const effectiveBranchId =
       body.branchId || getActiveOfflineBranchId() || "default";
@@ -353,6 +357,9 @@ export const sessionApi = {
 
     const sanitizedCustomerId = body.customerId && body.customerId.trim() !== "" ? body.customerId.trim() : null;
     const appliedHourlyRate = String(matchedTable?.defaultHourlyRate ?? (matchedTable as any)?.hourlyRate ?? "700.00");
+    const billingType = body.billingType ?? "hourly";
+    const appliedPerGameRate =
+      matchedTable?.defaultPerGameRate ?? matchedTable?.perGameRate ?? null;
 
     const offlineSession: ActiveSession = {
       id: sessionId,
@@ -360,11 +367,15 @@ export const sessionApi = {
       startedAt,
       endedAt: null,
       appliedHourlyRate,
+      appliedPerGameRate,
+      billingType,
+      gameCount: billingType === "per_game" ? body.gameCount ?? null : null,
       customer: matchedCustomer,
       table: {
         id: body.tableId,
         tableNumber: matchedTable?.tableNumber ?? "Offline Table",
         defaultHourlyRate: matchedTable?.defaultHourlyRate ?? "700.00",
+        defaultPerGameRate: matchedTable?.defaultPerGameRate ?? matchedTable?.perGameRate ?? null,
         currency: branchCurrency,
       },
       branch: {
@@ -382,6 +393,9 @@ export const sessionApi = {
       startedAt,
       status: "active" as const,
       appliedHourlyRate,
+      // Server needs this to invoice a per-game session synced from offline.
+      appliedPerGameRate:
+        billingType === "per_game" && appliedPerGameRate != null ? String(appliedPerGameRate) : null,
       tableId: body.tableId,
       customerId: sanitizedCustomerId,
     };
@@ -421,12 +435,16 @@ export const sessionApi = {
         body: JSON.stringify(body),
       });
 
-      await offlineDB.cachedTables.put({
-        id: liveSession.id,
-        branchId: effectiveBranchId,
-        data: liveSession,
-        cachedAt: new Date().toISOString(),
-      });
+      void offlineDB.cachedTables
+        .put({
+          id: liveSession.id,
+          branchId: effectiveBranchId,
+          data: liveSession,
+          cachedAt: new Date().toISOString(),
+        })
+        .catch((error: unknown) => {
+          console.warn("Could not cache started session for offline use", error);
+        });
 
       return liveSession;
     } catch {
@@ -546,8 +564,8 @@ export const sessionApi = {
       } catch {}
     };
 
-    const synthesizeOfflineInvoice = async (sess?: ActiveSession) => {
-      if (!sess) return;
+    const synthesizeOfflineInvoice = async (sess?: ActiveSession): Promise<string | undefined> => {
+      if (!sess) return undefined;
       try {
         const invoiceId = crypto.randomUUID();
         const now = new Date();
@@ -560,7 +578,13 @@ export const sessionApi = {
         const rawDurationHours = Math.max(0.01, (now.getTime() - startedAt.getTime() - pausedMs) / (1000 * 60 * 60));
         const durationHours = Number(rawDurationHours.toFixed(2));
         const hourlyRate = Number(sess.appliedHourlyRate) || Number(sess.table?.defaultHourlyRate) || 700;
-        const subtotal = Number((durationHours * hourlyRate).toFixed(2));
+        const isPerGame =
+          sess.billingType === "per_game" &&
+          Number(sess.appliedPerGameRate) > 0 &&
+          Number(sess.gameCount) > 0;
+        const itemQty = isPerGame ? Number(sess.gameCount) : durationHours;
+        const itemRate = isPerGame ? Number(sess.appliedPerGameRate) : hourlyRate;
+        const subtotal = Number((itemQty * itemRate).toFixed(2));
         const invoiceNumber = `INV-${now.getTime().toString().slice(-6)}`;
 
         let canteenSubtotal = 0;
@@ -647,8 +671,8 @@ export const sessionApi = {
               sourceSessionId: id,
               sourceOrderItemId: null,
               itemName: `Table ${sess.table?.tableNumber || ""} Time`,
-              quantity: durationHours,
-              unitPrice: hourlyRate,
+              quantity: itemQty,
+              unitPrice: itemRate,
               lineTotal: subtotal,
             },
             ...canteenInvoiceItems,
@@ -687,18 +711,21 @@ export const sessionApi = {
           window.dispatchEvent(new Event("cuecloud:offline-queue-changed"));
           window.dispatchEvent(new CustomEvent("cuecloud:invoice-created", { detail: offlineInvoice }));
         }
+        return invoiceId;
       } catch (err) {
         console.warn("Could not synthesize offline invoice:", err);
       }
+      return undefined;
     };
 
     const queueAction = action === "pause" ? "PAUSE" : action === "resume" ? "RESUME" : "END";
+    let offlineInvoiceId: string | undefined;
     const queueOfflineAction = async () => {
       await updateOfflineDb();
       if (action === "end") {
         // The cache only held tables that were free when it was saved; bring this one back.
         if (existingSessionData?.table) addCachedTable(effectiveBranchId, existingSessionData.table);
-        await synthesizeOfflineInvoice(existingSessionData);
+        offlineInvoiceId = await synthesizeOfflineInvoice(existingSessionData);
       }
       const payload = {
         id,
@@ -723,13 +750,15 @@ export const sessionApi = {
 
     if (isAppOffline()) {
       await queueOfflineAction();
-      return { ok: true, offlineQueued: true };
+      return { ok: true, offlineQueued: true, invoiceId: offlineInvoiceId };
     }
 
     try {
-      const response = await request<{ ok?: boolean; invoiceId?: string }>(`/sessions/${id}/${action}`, {
+      const response = await request<{ ok?: boolean; invoiceId?: string; invoice?: Invoice }>(`/sessions/${id}/${action}`, {
         method: "POST",
       });
+      // Hand the fresh invoice to the billing page so it opens without a second fetch.
+      if (action === "end" && response?.invoice) seedInvoice(response.invoice);
       await updateOfflineDb();
       return response;
     } catch (err: any) {
@@ -741,7 +770,7 @@ export const sessionApi = {
         throw err;
       }
       await queueOfflineAction();
-      return { ok: true, offlineQueued: true };
+      return { ok: true, offlineQueued: true, invoiceId: offlineInvoiceId };
     }
     };
 

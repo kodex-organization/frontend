@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { navigateTo } from "@/lib/connectivity/offline-navigation";
 import { toast } from "react-toastify";
 
 import { useAuth } from "@/lib/auth/auth-context";
@@ -19,7 +21,9 @@ import RecordPaymentModal from "./RecordPaymentModal";
 import StatusBadge from "./StatusBadge";
 import VoidInvoiceModal from "./VoidInvoiceModal";
 import QuickStartBillingPanel from "./QuickStartBillingPanel";
+import ReportIssueModal from "./ReportIssueModal";
 import SplitPaymentPanel from "@/features/payments/components/SplitPaymentPanel";
+import { customerFormUrl } from "@/features/customers/customer-redirect";
 
 function parseErrorMessage(err: any): string {
   if (typeof err === "string") return err;
@@ -44,11 +48,20 @@ export default function InvoiceDetails({
 }) {
   const { user } = useAuth() as any;
   const isOnline = useOnlineStatus();
+  const router = useRouter();
+  const pathname = usePathname() || `/billing/${invoiceId}`;
   const [showVoidModal, setShowVoidModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showDiscountModal, setShowDiscountModal] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [linkedCustomerId, setLinkedCustomerId] = useState<string | null>(null);
 
   const { invoice, loading, error, refresh, setInvoice } = useInvoice(invoiceId);
+
+  useEffect(() => {
+    const customerId = new URLSearchParams(window.location.search).get("customerId");
+    if (customerId) setLinkedCustomerId(customerId);
+  }, []);
 
   if (loading) {
     return <div className="h-64 animate-pulse rounded-2xl bg-slate-200" />;
@@ -82,9 +95,9 @@ export default function InvoiceDetails({
   const netSubtotal = Math.max(0, subtotal - discountAmount);
   const serviceCharge = Number(invoice.serviceCharge ?? 0);
 
-  // Branch tax rates (defaulting to 16% standard, 5% card concession if not specified)
+  // Branch tax rates (card payments default to no tax unless configured otherwise)
   const standardTaxRatePercent = Number(invoice.branch?.standardTaxPercent ?? 16);
-  const concessionTaxRatePercent = Number(invoice.branch?.concessionTaxPercent ?? 5);
+  const concessionTaxRatePercent = Number(invoice.branch?.concessionTaxPercent ?? 0);
   const standardTaxRate = standardTaxRatePercent / 100;
   const concessionTaxRate = concessionTaxRatePercent / 100;
 
@@ -141,6 +154,10 @@ export default function InvoiceDetails({
   const canVoid =
     !isVoid &&
     userRoles.some((role) => ["OWNER", "MANAGER"].includes(role));
+
+  // Only managers (not owners) report transaction issues to the owner
+  const canReportIssue =
+    userRoles.includes("MANAGER") && !userRoles.includes("OWNER");
 
   const canPay =
     userRoles.some((role) => ["OWNER", "MANAGER", "CASHIER"].includes(role)) &&
@@ -216,11 +233,21 @@ export default function InvoiceDetails({
             </button>
           )}
 
+          {canReportIssue && (
+            <button
+              type="button"
+              onClick={() => setShowReportModal(true)}
+              className="rounded-xl border border-amber-300 px-4 py-2.5 text-sm font-semibold text-amber-700 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Report issue
+            </button>
+          )}
+
           {canVoid && (
             <button
               type="button"
               onClick={() => setShowVoidModal(true)}
-              disabled={!isOnline}
+              title={!isOnline ? "Void will be saved offline and synced when the connection returns" : undefined}
               className="rounded-xl border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-50"
             >
               Void invoice
@@ -240,6 +267,27 @@ export default function InvoiceDetails({
           </div>
         </article>
       </section>
+
+      {/* --- VOID REASON (shown for voided invoices) --- */}
+      {isVoid && (
+        <section className="mt-5 rounded-2xl border border-red-200 bg-red-50 p-4">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-red-800">
+            Void reason
+          </h2>
+          <p className="mt-2 break-words text-sm font-medium text-red-900">
+            {invoice.voidReason?.trim() || "No reason was recorded for this void."}
+          </p>
+          {invoice.voidedAt && (
+            <p className="mt-1 text-xs text-red-700">
+              Voided{" "}
+              {new Intl.DateTimeFormat(undefined, {
+                dateStyle: "medium",
+                timeStyle: "short",
+              }).format(new Date(invoice.voidedAt))}
+            </p>
+          )}
+        </section>
+      )}
 
       {/* --- DUAL TAX COMPARISON CARD FOR OPEN INVOICES --- */}
       {!isFinalized && (
@@ -371,6 +419,8 @@ export default function InvoiceDetails({
               onSuccess={() => void refresh()}
               isCustomerBlocked={Boolean(invoice.customer?.isBlocked)}
               hasCustomer={Boolean(invoice.customer?.id)}
+              linkedCustomerId={linkedCustomerId}
+              returnTo={pathname}
             />
           ) : (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-600">
@@ -397,6 +447,9 @@ export default function InvoiceDetails({
           concessionTaxPercent={concessionTaxRatePercent}
           currency={currency}
           isCustomerBlocked={Boolean(invoice.customer?.isBlocked)}
+          hasCustomer={Boolean(invoice.customer?.id)}
+          linkedCustomerId={linkedCustomerId}
+          onRequireCustomer={() => navigateTo(router, customerFormUrl(pathname))}
           onClose={() => setShowPaymentModal(false)}
           onSuccess={(result) => {
             if (result?.invoice) {
@@ -422,14 +475,34 @@ export default function InvoiceDetails({
         />
       )}
 
+      {showReportModal && (
+        <ReportIssueModal
+          invoiceId={invoice.id}
+          invoiceNumber={invoice.invoiceNumber}
+          onClose={() => setShowReportModal(false)}
+          onSuccess={() => {
+            setShowReportModal(false);
+            toast.success(
+              isOnline
+                ? "Issue reported to the owner."
+                : "Saved offline. It will be sent to the owner when the connection returns.",
+            );
+          }}
+        />
+      )}
+
       {showVoidModal && (
         <VoidInvoiceModal
           invoice={invoice}
           onClose={() => setShowVoidModal(false)}
-          onSuccess={(updated) => {
+          onSuccess={(updated, meta) => {
             setInvoice(updated);
             setShowVoidModal(false);
-            toast.success("Invoice voided and audit record created.");
+            toast.success(
+              meta?.offline
+                ? "Invoice voided offline. It will sync when the connection returns."
+                : "Invoice voided and audit record created.",
+            );
           }}
         />
       )}
@@ -531,7 +604,7 @@ function ApplyDiscountModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+      <div className="max-h-[90vh] overflow-y-auto w-full max-w-md rounded-2xl bg-white p-4 sm:p-6 shadow-xl">
         <h2 className="text-xl font-bold text-slate-900">Apply Invoice Discount</h2>
         <p className="mt-1 text-xs text-slate-500">
           {isOwnerOrManager
@@ -630,7 +703,7 @@ function ApplyDiscountModal({
           {!isOwnerOrManager && (
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                Owner Authorization Password *
+                Owner Authorization Password *  
               </label>
               <input
                 type="password"

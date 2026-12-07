@@ -13,6 +13,9 @@ export interface FloorViewSession {
   expectedEndTime: string | null;
   appliedHourlyRate: number | null;
   isQuickStart?: boolean;
+  billingType?: "hourly" | "per_game";
+  gameCount?: number | null;
+  appliedPerGameRate?: number | null;
   durationSeconds: number;
   pauseDurationSeconds: number;
   billableDurationSeconds: number;

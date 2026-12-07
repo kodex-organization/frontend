@@ -74,11 +74,18 @@ export default function UdhaarPage() {
     refresh,
     loadStatement,
     addAdjustment,
-    statement,
+    statement: loadedStatement,
   } = useUdhaarLedger();
 
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [statementRange, setStatementRange] = useState({ from: "", to: "" });
+  const [statementLoading, setStatementLoading] = useState(false);
+  // Changes on every Statement click so it scrolls again.
+  const [statementScrollTick, setStatementScrollTick] = useState(0);
+  const statementSectionRef = useRef<HTMLElement>(null);
+  // Hide a previous customer's ledger.
+  const statement =
+    loadedStatement && loadedStatement.customerId === selectedCustomerId ? loadedStatement : null;
 
   // Manual Adjustment State
   const [showAdjustment, setShowAdjustment] = useState(false);
@@ -89,6 +96,7 @@ export default function UdhaarPage() {
     approvedByPin: "",
   });
   const [adjustmentState, setAdjustmentState] = useState<"idle" | "loading" | "success" | "error">("idle");
+  const [adjustmentError, setAdjustmentError] = useState<string | null>(null);
   const [customerSearch, setCustomerSearch] = useState("");
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
 
@@ -153,6 +161,7 @@ export default function UdhaarPage() {
     setCustomerSearch("");
     setShowCustomerDropdown(false);
     setAdjustmentState("idle");
+    setAdjustmentError(null);
   };
 
   const openAdjustmentModal = (customerId?: string) => {
@@ -170,6 +179,7 @@ export default function UdhaarPage() {
     }
     setShowCustomerDropdown(false);
     setAdjustmentState("idle");
+    setAdjustmentError(null);
     setShowAdjustment(true);
   };
 
@@ -257,15 +267,54 @@ export default function UdhaarPage() {
     }
   };
 
+  // Statement click: scroll to the section and load all dates.
   const handleStatementOpen = async (customerId: string) => {
     setSelectedCustomerId(customerId);
     setStatementRange({ from: "", to: "" });
+    setStatementScrollTick((tick) => tick + 1);
+    setStatementLoading(true);
+    try {
+      await loadStatement(customerId, "", "");
+    } finally {
+      setStatementLoading(false);
+    }
   };
 
+  // Either date may be empty.
   const handleStatementView = async () => {
-    if (!selectedCustomerId || !statementRange.from || !statementRange.to) return;
-    await loadStatement(selectedCustomerId, statementRange.from, statementRange.to);
+    if (!selectedCustomerId) return;
+    const { from, to } = statementRange;
+    if (from && to && from > to) {
+      toast.error("The 'from' date must be before the 'to' date.");
+      return;
+    }
+    setStatementLoading(true);
+    try {
+      await loadStatement(selectedCustomerId, from, to);
+    } finally {
+      setStatementLoading(false);
+    }
   };
+
+  const handleStatementClearDates = async () => {
+    setStatementRange({ from: "", to: "" });
+    if (!selectedCustomerId) return;
+    setStatementLoading(true);
+    try {
+      await loadStatement(selectedCustomerId, "", "");
+    } finally {
+      setStatementLoading(false);
+    }
+  };
+
+  // Scroll after the section is rendered.
+  useEffect(() => {
+    if (!statementScrollTick) return;
+    const frame = requestAnimationFrame(() => {
+      statementSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [statementScrollTick]);
 
   const handleAdjustmentSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -274,20 +323,40 @@ export default function UdhaarPage() {
       return;
     }
     if (!adjustmentForm.customerId) {
+      setAdjustmentError("Please select a customer.");
       setAdjustmentState("error");
       return;
     }
+    if (!Number.isFinite(Number(adjustmentForm.amount)) || Number(adjustmentForm.amount) === 0) {
+      setAdjustmentError("Enter a valid adjustment amount greater than or less than zero.");
+      setAdjustmentState("error");
+      return;
+    }
+    const reason = adjustmentForm.reason.trim();
+    if (reason.length < 3) {
+      setAdjustmentError("Please enter an audit reason with at least 3 characters.");
+      setAdjustmentState("error");
+      return;
+    }
+
     setAdjustmentState("loading");
-    const saved = await addAdjustment({
-      customerId: adjustmentForm.customerId,
-      amount: Number(adjustmentForm.amount),
-      reason: adjustmentForm.reason,
-      approvedByPin: adjustmentForm.approvedByPin || undefined,
-    });
-    if (saved) {
-      setAdjustmentState("success");
-      setTimeout(() => closeModal(), 1000);
-    } else {
+    setAdjustmentError(null);
+    try {
+      const saved = await addAdjustment({
+        customerId: adjustmentForm.customerId,
+        amount: Number(adjustmentForm.amount),
+        reason,
+        approvedByPin: adjustmentForm.approvedByPin || undefined,
+      });
+      if (saved) {
+        setAdjustmentState("success");
+        setTimeout(() => closeModal(), 1000);
+      } else {
+        setAdjustmentError("Unable to save adjustment. Please check the details and try again.");
+        setAdjustmentState("error");
+      }
+    } catch (error) {
+      setAdjustmentError(error instanceof Error ? error.message : "Unable to save adjustment.");
       setAdjustmentState("error");
     }
   };
@@ -385,7 +454,7 @@ export default function UdhaarPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-50/60 pb-16 text-slate-900 print:min-h-0 print:bg-white print:p-0 print:pb-0">
+    <main className="lg:min-h-screen bg-slate-50/60 pb-4 sm:pb-16 text-slate-900 print:min-h-0 print:bg-white print:p-0 print:pb-0">
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6 print:p-0 print:m-0 print:max-w-none">
         <div className="udhaar-non-printable space-y-6 print:hidden">
           {snapshotAt && (
@@ -688,7 +757,9 @@ export default function UdhaarPage() {
         {/* Customer Statement Inspection Drawer */}
         {selectedCustomerId && (
           <section
+            ref={statementSectionRef}
             id="printable-account-statement"
+            style={{ scrollMarginTop: "1rem" }}
             className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4 print:border-none print:shadow-none print:p-0 print:m-0"
           >
             {/* Screen Controls Header (Hidden in Print) */}
@@ -725,11 +796,21 @@ export default function UdhaarPage() {
                   className="h-8.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-800 outline-none focus:border-indigo-500"
                 />
                 <button
-                  className="h-8.5 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white transition hover:bg-indigo-700 cursor-pointer"
+                  className="h-8.5 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
                   onClick={() => void handleStatementView()}
+                  disabled={statementLoading}
                 >
-                  Fetch
+                  {statementLoading ? "Loading…" : "Fetch"}
                 </button>
+                {(statementRange.from || statementRange.to) && (
+                  <button
+                    className="h-8.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                    onClick={() => void handleStatementClearDates()}
+                    disabled={statementLoading}
+                  >
+                    All dates
+                  </button>
+                )}
                 {statement && (
                   <>
                     <button
@@ -770,7 +851,7 @@ export default function UdhaarPage() {
                 </div>
               </div>
 
-              <div className="mt-4 grid grid-cols-2 gap-4 rounded-lg bg-slate-50 p-3 text-xs border border-slate-200">
+              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg bg-slate-50 p-3 text-xs border border-slate-200">
                 <div className="space-y-1">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Customer Details</div>
                   <p className="font-bold text-slate-900 text-sm">{selectedCustomer?.fullName ?? "Customer"}</p>
@@ -797,7 +878,9 @@ export default function UdhaarPage() {
             </div>
 
             <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4 print:border-none print:bg-white print:p-0">
-              {statement ? (
+              {statementLoading && !statement ? (
+                <p className="text-center py-6 text-xs text-slate-500">Loading ledger entries…</p>
+              ) : statement ? (
                 statement.entries.length === 0 ? (
                   <p className="text-center py-6 text-xs text-slate-500">
                     No ledger entries recorded for this date range.
@@ -892,7 +975,7 @@ export default function UdhaarPage() {
                 )
               ) : (
                 <p className="text-center py-6 text-xs text-slate-500">
-                  Pick dates above and click <strong>Fetch</strong> to inspect entries.
+                  No statement loaded yet. Click <strong>Fetch</strong> to load the entries.
                 </p>
               )}
             </div>
@@ -997,13 +1080,19 @@ export default function UdhaarPage() {
                   <textarea
                     required
                     rows={2}
+                    minLength={3}
                     placeholder="e.g., Billing discrepancy correction, Cash received directly"
                     value={adjustmentForm.reason}
-                    onChange={(e) =>
-                      setAdjustmentForm((cur) => ({ ...cur, reason: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      setAdjustmentForm((cur) => ({ ...cur, reason: e.target.value }));
+                      setAdjustmentError(null);
+                      setAdjustmentState("idle");
+                    }}
                     className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-100"
                   />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Enter at least 3 characters explaining this adjustment.
+                  </p>
                 </div>
 
                 <div>
@@ -1028,7 +1117,7 @@ export default function UdhaarPage() {
                 )}
                 {adjustmentState === "error" && (
                   <div className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs font-medium text-rose-700">
-                    ✗ Please verify the fields and try again.
+                    ✗ {adjustmentError ?? "Please check the fields and try again."}
                   </div>
                 )}
 

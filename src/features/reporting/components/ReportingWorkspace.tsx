@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   BarChart3,
@@ -51,6 +52,7 @@ import {
   saveSchedulesSnapshot,
 } from "../reports-offline";
 import { prefetchReports } from "../reports-prefetch";
+import MonthlyRevenueChart from "./MonthlyRevenueChart";
 
 type ReportData = Record<string, unknown> | unknown[] | null;
 
@@ -226,12 +228,26 @@ const uuidPattern =
 
 export default function ReportingWorkspace() {
   const { user } = useAuth();
+  const searchParams = useSearchParams();
   const currency = useBranchCurrency();
   const money = (value: unknown) => formatCurrency(Number(value ?? 0), currency);
   const [tab, setTab] = useState<ReportTab>("z-report");
   const [branchId, setBranchId] = useState(
     () => tokenStorage.getAccessContext()?.branchId ?? user?.branchId ?? ""
   );
+
+  useEffect(() => {
+    const requestedTab = searchParams.get("tab") as ReportTab | null;
+    const roles = (user?.roles ?? []).map((role) => role.toUpperCase());
+    const requestedConfig = tabs.find((item) => item.id === requestedTab);
+    if (
+      requestedConfig &&
+      (!requestedConfig.roles ||
+        requestedConfig.roles.some((role) => roles.includes(role)))
+    ) {
+      setTab(requestedConfig.id);
+    }
+  }, [searchParams, user?.roles]);
 
   useEffect(() => {
     const updateBranch = () => {
@@ -728,6 +744,8 @@ export default function ReportingWorkspace() {
     revenueByBranch?: Array<{ branchId: string; revenue: number }>;
     hasUnreflectedCorrections?: boolean;
     datesWithCorrections?: string[];
+    dailyRevenue?: Array<{ date: string; revenue: number }>;
+    weeklyRevenue?: Array<{ week: number; from: string; to: string; revenue: number }>;
   } | null;
 
   const aging = data as {
@@ -781,7 +799,7 @@ export default function ReportingWorkspace() {
     .join(" ");
 
   return (
-    <main className="min-h-screen bg-slate-50/60 text-slate-900 pb-16">
+    <main className="lg:min-h-screen bg-slate-50/60 text-slate-900 pb-4 sm:pb-16">
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         {/* Header */}
         <header className="mb-8 flex flex-col justify-between gap-4 border-b border-slate-200 pb-6 sm:flex-row sm:items-center">
@@ -1311,6 +1329,13 @@ export default function ReportingWorkspace() {
                     </div>
                   ))}
                 </div>
+                {(summary?.dailyRevenue?.length ?? 0) > 0 && (
+                  <MonthlyRevenueChart
+                    daily={summary?.dailyRevenue ?? []}
+                    weekly={summary?.weeklyRevenue ?? []}
+                    formatMoney={money}
+                  />
+                )}
                 {(summary?.revenueByBranch?.length ?? 0) > 0 && (
                   <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
                     <table className="min-w-[520px] w-full text-left text-sm">
@@ -1770,7 +1795,7 @@ export default function ReportingWorkspace() {
       {/* Correction Modal */}
       {correctingId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-100 space-y-5">
+          <div className="max-h-[90vh] overflow-y-auto w-full max-w-md rounded-2xl bg-white p-4 sm:p-6 shadow-2xl border border-slate-100 space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <div className="p-2 rounded-lg bg-amber-50 text-amber-600">

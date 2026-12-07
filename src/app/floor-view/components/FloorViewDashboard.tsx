@@ -1,6 +1,7 @@
 // src/modules/floor-view/components/FloorViewDashboard.tsx
 "use client";
 
+import { navigateTo, cleanUrl } from "@/lib/connectivity/offline-navigation";
 import { useFloorView } from "../hooks/useFloorView";
 import type { Stats } from "../types";
 import { FloorCard } from "./FloorCard";
@@ -15,16 +16,21 @@ import { QuickStartModal } from "@/features/sessions/quick-start-modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { toast } from "@/lib/toast";
 import { Zap } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 export function FloorViewDashboard() {
-  const router = useRouter();
   const { user } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const selectedBranchId = user?.branchId ?? "";
   const [startSessionModalOpen, setStartSessionModalOpen] = useState(false);
   const [quickStartModalOpen, setQuickStartModalOpen] = useState(false);
   const [selectedTableIdForStart, setSelectedTableIdForStart] = useState<string | undefined>(undefined);
+  const [initialCustomerId, setInitialCustomerId] = useState<string | null>(null);
+  const [initialBillingType, setInitialBillingType] = useState<"hourly" | "per_game">("hourly");
+  const [initialGameCount, setInitialGameCount] = useState(1);
   const [pendingEndSessionId, setPendingEndSessionId] = useState<string | null>(null);
   const [endingSessionId, setEndingSessionId] = useState<string | null>(null);
   const endingSessionRef = useRef(false);
@@ -62,6 +68,17 @@ export function FloorViewDashboard() {
     overtime: tables.filter((t) => t.session?.isOvertime).length,
     paused: tables.filter((t) => t.session?.isPaused).length,
   };
+
+  useEffect(() => {
+    if (pathname !== "/floor-view" || searchParams.get("startSession") !== "1") return;
+
+    setSelectedTableIdForStart(searchParams.get("tableId") || undefined);
+    setInitialCustomerId(searchParams.get("customerId"));
+    setInitialBillingType(searchParams.get("billingType") === "per_game" ? "per_game" : "hourly");
+    setInitialGameCount(Math.max(1, Number(searchParams.get("gameCount")) || 1));
+    setStartSessionModalOpen(true);
+    cleanUrl(router, "/floor-view");
+  }, [pathname, router, searchParams]);
 
   const handlePause = async (sessionId: string) => {
     try {
@@ -121,6 +138,8 @@ export function FloorViewDashboard() {
         }
         await fetchData();
       }
+      // Open the invoice that was just generated
+      navigateTo(router, result.invoiceId ? `/billing/${result.invoiceId}` : "/billing");
     } catch (err: any) {
       toast.error(err?.message || "Failed to end session. Please try again.");
     } finally {
@@ -135,7 +154,7 @@ export function FloorViewDashboard() {
   }
 
   return (
-    <div className="p-6 bg-slate-50 min-h-screen text-slate-800">
+    <div className="p-0 sm:p-6 bg-slate-50 lg:min-h-screen text-slate-800">
       {/* Enterprise Dashboard Header Control */}
       <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 mb-6 pb-5 border-b border-slate-200/80">
         <div>
@@ -301,15 +320,22 @@ export function FloorViewDashboard() {
       <StartSessionModal
         open={startSessionModalOpen}
         defaultTableId={selectedTableIdForStart}
+        initialCustomerId={initialCustomerId}
+        initialBillingType={initialBillingType}
+        initialGameCount={initialGameCount}
+        returnTo="/floor-view"
         onClose={() => {
           setStartSessionModalOpen(false);
           setSelectedTableIdForStart(undefined);
+          setInitialCustomerId(null);
+          setInitialBillingType("hourly");
+          setInitialGameCount(1);
         }}
-        onStarted={async (session) => {
+        onStarted={(session) => {
           if (session) {
             startSessionOptimistically(session);
           }
-          if (isOnline) await fetchData();
+          if (isOnline) void fetchData();
         }}
       />
 

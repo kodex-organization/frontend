@@ -1,6 +1,8 @@
 "use client";
 
+import { navigateTo, cleanUrl } from "@/lib/connectivity/offline-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
 import { SessionClock } from "@/features/sessions/session-clock";
 import { sessionApi } from "@/features/sessions/session-api";
@@ -46,6 +48,8 @@ function formatTableRate(table: TableOption) {
 export default function SessionsPage() {
   const { user, isLoading: authLoading, isAuthenticated } = useAuth();
   const isOnline = useOnlineStatus();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [items, setItems] = useState<ActiveSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -114,6 +118,11 @@ export default function SessionsPage() {
 
   const t = strings[user?.language ?? "en"];
   const [modal, setModal] = useState(false);
+  const [initialCustomerId, setInitialCustomerId] = useState<string | null>(null);
+  // Table picked before going to add a customer.
+  const [initialTableId, setInitialTableId] = useState<string | undefined>(undefined);
+  const [initialBillingType, setInitialBillingType] = useState<"hourly" | "per_game">("hourly");
+  const [initialGameCount, setInitialGameCount] = useState(1);
   const [switchState, setSwitchState] = useState<SwitchTableState | null>(null);
 
   const load = useCallback(async () => {
@@ -136,11 +145,32 @@ export default function SessionsPage() {
     }
   }, [authLoading, isAuthenticated, selectedBranchId, t.failedLoad]);
 
+  const handleSessionStarted = useCallback((session?: ActiveSession) => {
+    if (session) {
+      setItems((current) => [
+        session,
+        ...current.filter((item) => item.id !== session.id),
+      ]);
+    }
+    void load();
+  }, [load]);
+
   useEffect(() => {
     if (!authLoading && isAuthenticated) {
       void load();
     }
   }, [authLoading, isAuthenticated, load]);
+
+  useEffect(() => {
+    if (searchParams.get("startSession") !== "1") return;
+
+    setInitialCustomerId(searchParams.get("customerId"));
+    setInitialTableId(searchParams.get("tableId") || undefined);
+    setInitialBillingType(searchParams.get("billingType") === "per_game" ? "per_game" : "hourly");
+    setInitialGameCount(Math.max(1, Number(searchParams.get("gameCount")) || 1));
+    setModal(true);
+    cleanUrl(router, "/sessions");
+  }, [router, searchParams]);
 
   useEffect(() => {
     const handleSyncChange = () => {
@@ -210,6 +240,8 @@ export default function SessionsPage() {
 
     try {
       const result = await sessionApi.action(id, nextAction);
+      const openInvoice = () =>
+        navigateTo(router, result?.invoiceId ? `/billing/${result.invoiceId}` : "/billing");
 
       if (nextAction === "end") {
         setItems((current) => current.filter((session) => session.id !== id));
@@ -218,21 +250,25 @@ export default function SessionsPage() {
 
       if (!isOnline || (result && "offlineQueued" in result)) {
         toast.info("Saved offline. Action queued for sync.");
+        if (nextAction === "end") openInvoice();
+        return;
+      }
+
+      // After ending a session, go straight to its invoice
+      if (nextAction === "end") {
+        toast.success("Session ended and invoice generated successfully");
+        openInvoice();
         return;
       }
 
       // 3. Reconcile with server payload in-place without triggering 2 blocking GET queries
-      if (nextAction !== "end") {
-        if (result && typeof result === "object" && "id" in result) {
-          setItems((current) =>
-            current.map((s) => (s.id === id ? { ...s, ...(result as ActiveSession) } : s))
-          );
-        } else {
-          // Silently sync server state in background without locking UI
-          void load();
-        }
+      if (result && typeof result === "object" && "id" in result) {
+        setItems((current) =>
+          current.map((s) => (s.id === id ? { ...s, ...(result as ActiveSession) } : s))
+        );
       } else {
-        toast.success("Session ended and invoice generated successfully");
+        // Silently sync server state in background without locking UI
+        void load();
       }
     } catch (e) {
       // 4. Rollback to pristine state if the request fails so user can safely retry
@@ -369,7 +405,7 @@ export default function SessionsPage() {
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div>
           <h1 className="text-2xl font-semibold">{t.title}</h1>
           <p className="mt-1 text-slate-500">{t.description}</p>
@@ -484,8 +520,17 @@ export default function SessionsPage() {
 
       <StartSessionModal
         open={modal}
-        onClose={() => setModal(false)}
-        onStarted={load}
+        onClose={() => {
+          setModal(false);
+          setInitialCustomerId(null);
+          setInitialTableId(undefined);
+        }}
+        defaultTableId={initialTableId}
+        initialCustomerId={initialCustomerId}
+        initialBillingType={initialBillingType}
+        initialGameCount={initialGameCount}
+        returnTo="/sessions"
+        onStarted={handleSessionStarted}
       />
 
       <ConfirmModal
@@ -510,7 +555,7 @@ export default function SessionsPage() {
 
       {switchState && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+          <div className="max-h-[90vh] overflow-y-auto w-full max-w-md rounded-2xl bg-white p-4 sm:p-6 shadow-xl">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-xl font-semibold">

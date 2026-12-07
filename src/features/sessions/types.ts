@@ -8,6 +8,8 @@ export interface TableOption {
   id: string;
   tableNumber: string;
   defaultHourlyRate: number | string | null;
+  defaultPerGameRate?: number | string | null;
+  perGameRate?: number | string | null;
   currency?: string | null;
 }
 export interface SessionPause {
@@ -23,6 +25,9 @@ export interface ActiveSession {
   endedAt: string | null;
   appliedHourlyRate: number | string | null;
   isQuickStart?: boolean;
+  appliedPerGameRate?: number | string | null;
+  billingType?: "hourly" | "per_game";
+  gameCount?: number | null;
   table: TableOption;
   branch: {
     id?: string;

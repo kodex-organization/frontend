@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AnomalyAlertItem,
   AuditKPIs,
@@ -20,6 +20,7 @@ import {
 
 import { toast } from "@/lib/toast";
 import { tokenStorage } from "@/lib/auth/session";
+import { useAuth } from "@/lib/auth/auth-context";
 import {
   cacheScopedJson,
   isNetworkFailure,
@@ -50,6 +51,13 @@ function filterSavedLogs(
 }
 
 export default function AuditPage() {
+  const { user } = useAuth();
+  const userRoles = (user?.roles ?? []).map((role: string) => String(role).toUpperCase());
+  const isOwnerRole = userRoles.includes("OWNER");
+  // Owner resolves everything; manager resolves all except issues a manager reported.
+  const canResolveAlert = (alert: AnomalyAlertItem) =>
+    isOwnerRole ||
+    (userRoles.includes("MANAGER") && alert.anomalyType !== "MANAGER_REPORTED_ISSUE");
   const [kpis, setKpis] = useState<AuditKPIs | null>(null);
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
   const [alerts, setAlerts] = useState<AnomalyAlertItem[]>([]);
@@ -60,6 +68,7 @@ export default function AuditPage() {
   const [activeAlertTab, setActiveAlertTab] = useState<"active" | "resolved">("active");
 
   const [isLoading, setIsLoading] = useState(true);
+  const isLoadingDataRef = useRef(false);
   // True while the page shows the saved copy because the server cannot be reached.
   const [offlineMode, setOfflineMode] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
@@ -83,6 +92,8 @@ export default function AuditPage() {
   const [isSubmittingResolution, setIsSubmittingResolution] = useState(false);
 
   const loadData = useCallback(async (isSilent = false) => {
+    if (isLoadingDataRef.current) return;
+    isLoadingDataRef.current = true;
     try {
       if (!isSilent) setIsLoading(true);
       // Remember which calls failed, so a failed call is never shown or saved as real data.
@@ -170,6 +181,7 @@ export default function AuditPage() {
     } catch (err) {
       if (!isSilent) toast.error("Failed to load audit data.");
     } finally {
+      isLoadingDataRef.current = false;
       setIsLoading(false);
     }
   }, [page, search, severityFilter, activeAlertTab]);
@@ -191,11 +203,9 @@ export default function AuditPage() {
     window.addEventListener("cuecloud:anomaly-invalidated", handleRevalidate);
     window.addEventListener("cuecloud:audit-invalidated", handleRevalidate);
     window.addEventListener("cuecloud:invoice-voided", handleRevalidate);
-    window.addEventListener("cuecloud:authenticated-heartbeat", handleRevalidate);
     window.addEventListener("online", handleRevalidate);
 
-    // Dynamic polling interval (every 8s) to react to background changes
-    const timer = setInterval(handleRevalidate, 8000);
+    const timer = setInterval(handleRevalidate, 30_000);
 
     return () => {
       window.removeEventListener("focus", handleRevalidate);
@@ -203,7 +213,6 @@ export default function AuditPage() {
       window.removeEventListener("cuecloud:anomaly-invalidated", handleRevalidate);
       window.removeEventListener("cuecloud:audit-invalidated", handleRevalidate);
       window.removeEventListener("cuecloud:invoice-voided", handleRevalidate);
-      window.removeEventListener("cuecloud:authenticated-heartbeat", handleRevalidate);
       window.removeEventListener("online", handleRevalidate);
       clearInterval(timer);
     };
@@ -646,7 +655,13 @@ export default function AuditPage() {
                   )}
                 </div>
 
-                {!alert.isResolved && (
+                {!alert.isResolved && !canResolveAlert(alert) && (
+                  <span className="text-[11px] font-medium text-slate-400 shrink-0">
+                    {alert.anomalyType === "MANAGER_REPORTED_ISSUE" ? "Owner review only" : "View only"}
+                  </span>
+                )}
+
+                {!alert.isResolved && canResolveAlert(alert) && (
                   <button
                     onClick={() => handleOpenResolveModal(alert)}
                     disabled={offlineMode}
@@ -812,7 +827,7 @@ export default function AuditPage() {
       {/* Retention Policy Modal */}
       {isRetentionModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4">
+          <div className="max-h-[90vh] overflow-y-auto bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-bold text-slate-900">
               Audit Log Retention Policy
             </h3>
@@ -871,7 +886,7 @@ export default function AuditPage() {
       {/* Resolve Anomaly Modal */}
       {resolvingAlert && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 space-y-4">
+          <div className="max-h-[90vh] overflow-y-auto bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-4 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
