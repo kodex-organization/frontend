@@ -20,6 +20,12 @@ import { getServerNowMs } from "./session-timing";
 const request = <T>(path: string, options?: RequestInit) =>
   apiFetch<T>(path, options);
 
+// Deduplicate concurrent End Session requests for the same session ID
+const inFlightEndRequests = new Map<
+  string,
+  Promise<{ ok?: boolean; offlineQueued?: boolean; invoiceId?: string }>
+>();
+
 // Offline customer search over the IndexedDB cache, same branch visibility as the customers module.
 async function searchCachedCustomers(query: string, limit = 10): Promise<Customer[]> {
   if (!(await isCustomerCacheUsable())) return [];
@@ -446,7 +452,51 @@ export const sessionApi = {
     }
   },
 
-  action: async (id: string, action: "pause" | "resume" | "end"): Promise<{ ok?: boolean; offlineQueued?: boolean }> => {
+  quickStartCreateTable: async (body: {
+    tableNumber: string;
+    branchId?: string;
+  }): Promise<TableOption> => {
+    const created = await request<TableOption>("/sessions/quick-start/tables", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    const effectiveBranchId =
+      body.branchId || getActiveOfflineBranchId() || "default";
+    addCachedTable(effectiveBranchId, created);
+    return created;
+  },
+
+  quickStart: async (body: {
+    branchId?: string;
+    tableId: string;
+    customerId?: string | null;
+  }): Promise<ActiveSession> => {
+    const effectiveBranchId =
+      body.branchId || getActiveOfflineBranchId() || "default";
+    const liveSession = await request<ActiveSession>("/sessions/quick-start", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+
+    try {
+      await offlineDB.cachedTables.put({
+        id: liveSession.id,
+        branchId: effectiveBranchId,
+        data: liveSession,
+        cachedAt: new Date().toISOString(),
+      });
+    } catch {}
+
+    return liveSession;
+  },
+
+  action: async (id: string, action: "pause" | "resume" | "end"): Promise<{ ok?: boolean; offlineQueued?: boolean; invoiceId?: string }> => {
+    if (action === "end") {
+      const existing = inFlightEndRequests.get(id);
+      if (existing) return existing;
+    }
+
+    const execute = async (): Promise<{ ok?: boolean; offlineQueued?: boolean; invoiceId?: string }> => {
     const effectiveBranchId = getActiveOfflineBranchId() || "default";
 
     let existingSessionData: ActiveSession | undefined;
@@ -677,15 +727,33 @@ export const sessionApi = {
     }
 
     try {
-      const response = await request<{ ok?: boolean }>(`/sessions/${id}/${action}`, {
+      const response = await request<{ ok?: boolean; invoiceId?: string }>(`/sessions/${id}/${action}`, {
         method: "POST",
       });
       await updateOfflineDb();
       return response;
-    } catch {
+    } catch (err: any) {
+      const isNetworkErr =
+        isAppOffline() ||
+        err?.code === "NETWORK_ERROR" ||
+        err?.status === 0;
+      if (action === "end" && !isNetworkErr) {
+        throw err;
+      }
       await queueOfflineAction();
       return { ok: true, offlineQueued: true };
     }
+    };
+
+    if (action === "end") {
+      const promise = execute().finally(() => {
+        inFlightEndRequests.delete(id);
+      });
+      inFlightEndRequests.set(id, promise);
+      return promise;
+    }
+
+    return execute();
   },
 
   switchTable: async (

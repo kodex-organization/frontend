@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { SessionClock } from "@/features/sessions/session-clock";
 import { sessionApi } from "@/features/sessions/session-api";
@@ -50,6 +50,8 @@ export default function SessionsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [pendingEndSessionId, setPendingEndSessionId] = useState<string | null>(null);
+  const [endingSessionId, setEndingSessionId] = useState<string | null>(null);
+  const endingSessionRef = useRef(false);
   const selectedBranchId = user?.branchId ?? "";
 
   const strings = {
@@ -156,53 +158,63 @@ export default function SessionsPage() {
   }, [isOnline, load]);
 
   async function action(id: string, nextAction: "pause" | "resume" | "end") {
+    if (nextAction === "end") {
+      if (endingSessionRef.current) return;
+      endingSessionRef.current = true;
+      setEndingSessionId(id);
+    }
+
     const previousItems = [...items];
     const nowIso = new Date(getServerNowMs()).toISOString();
 
-    // 1. Optimistic Update (Immediate UI response: 0ms lag)
-    setItems((current) => {
-      if (nextAction === "end") {
-        return current.filter((session) => session.id !== id);
-      }
-      return current.map((session) => {
-        if (session.id !== id) return session;
-        if (nextAction === "pause") {
+    // 1. Optimistic Update (Immediate UI response for pause/resume; defer removal on end until confirmed)
+    if (nextAction !== "end") {
+      setItems((current) => {
+        return current.map((session) => {
+          if (session.id !== id) return session;
+          if (nextAction === "pause") {
+            return {
+              ...session,
+              status: "paused",
+              pausedAt: nowIso,
+              pauses: [
+                ...(session.pauses || []),
+                {
+                  id: crypto.randomUUID(),
+                  pausedAt: nowIso,
+                  resumedAt: null,
+                },
+              ],
+            };
+          }
+          const pauses = [...(session.pauses || [])];
+          let lastOpenPauseIndex = -1;
+          pauses.forEach((pause, index) => {
+            if (!pause.resumedAt) lastOpenPauseIndex = index;
+          });
+          if (lastOpenPauseIndex >= 0) {
+            pauses[lastOpenPauseIndex] = {
+              ...pauses[lastOpenPauseIndex],
+              resumedAt: nowIso,
+            };
+          }
           return {
             ...session,
-            status: "paused",
-            pausedAt: nowIso,
-            pauses: [
-              ...(session.pauses || []),
-              {
-                id: crypto.randomUUID(),
-                pausedAt: nowIso,
-                resumedAt: null,
-              },
-            ],
+            status: "active",
+            pausedAt: null,
+            pauses,
           };
-        }
-        const pauses = [...(session.pauses || [])];
-        let lastOpenPauseIndex = -1;
-        pauses.forEach((pause, index) => {
-          if (!pause.resumedAt) lastOpenPauseIndex = index;
         });
-        if (lastOpenPauseIndex >= 0) {
-          pauses[lastOpenPauseIndex] = {
-            ...pauses[lastOpenPauseIndex],
-            resumedAt: nowIso,
-          };
-        }
-        return {
-          ...session,
-          status: "active",
-          pausedAt: null,
-          pauses,
-        };
       });
-    });
+    }
 
     try {
       const result = await sessionApi.action(id, nextAction);
+
+      if (nextAction === "end") {
+        setItems((current) => current.filter((session) => session.id !== id));
+        setPendingEndSessionId(null);
+      }
 
       if (!isOnline || (result && "offlineQueued" in result)) {
         toast.info("Saved offline. Action queued for sync.");
@@ -210,20 +222,29 @@ export default function SessionsPage() {
       }
 
       // 3. Reconcile with server payload in-place without triggering 2 blocking GET queries
-      if (result && typeof result === "object" && "id" in result) {
-        setItems((current) =>
-          current.map((s) => (s.id === id ? { ...s, ...(result as ActiveSession) } : s))
-        );
+      if (nextAction !== "end") {
+        if (result && typeof result === "object" && "id" in result) {
+          setItems((current) =>
+            current.map((s) => (s.id === id ? { ...s, ...(result as ActiveSession) } : s))
+          );
+        } else {
+          // Silently sync server state in background without locking UI
+          void load();
+        }
       } else {
-        // Silently sync server state in background without locking UI
-        void load();
+        toast.success("Session ended and invoice generated successfully");
       }
     } catch (e) {
-      // 4. Rollback to pristine state if the request fails
+      // 4. Rollback to pristine state if the request fails so user can safely retry
       setItems(previousItems);
       const msg = e instanceof Error ? e.message : t.actionFailed;
       setError(msg);
       toast.error(msg);
+    } finally {
+      if (nextAction === "end") {
+        endingSessionRef.current = false;
+        setEndingSessionId(null);
+      }
     }
   }
 
@@ -446,10 +467,15 @@ export default function SessionsPage() {
               </button>
 
               <button
-                onClick={() => setPendingEndSessionId(session.id)}
+                disabled={endingSessionId === session.id}
+                onClick={() => {
+                  if (!endingSessionRef.current) {
+                    setPendingEndSessionId(session.id);
+                  }
+                }}
                 className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white hover:bg-slate-800 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {t.endSession}
+                {endingSessionId === session.id ? "Ending…" : t.endSession}
               </button>
             </div>
           </article>
@@ -466,16 +492,20 @@ export default function SessionsPage() {
         isOpen={Boolean(pendingEndSessionId)}
         title="End session"
         description={t.confirmEndSession}
-        confirmText="End session"
+        confirmText={endingSessionId ? "Ending…" : "End session"}
         cancelText="Keep session"
         variant="warning"
+        isLoading={Boolean(endingSessionId)}
         onConfirm={() => {
-          if (pendingEndSessionId) {
+          if (pendingEndSessionId && !endingSessionRef.current) {
             void action(pendingEndSessionId, "end");
           }
-          setPendingEndSessionId(null);
         }}
-        onCancel={() => setPendingEndSessionId(null)}
+        onCancel={() => {
+          if (!endingSessionRef.current) {
+            setPendingEndSessionId(null);
+          }
+        }}
       />
 
       {switchState && (

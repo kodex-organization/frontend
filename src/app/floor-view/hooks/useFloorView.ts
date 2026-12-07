@@ -139,7 +139,11 @@ export function useFloorView(selectedBranchId?: string) {
             customerName: session.customer?.fullName || "Walk-in",
             startedAt: session.startedAt,
             expectedEndTime: null,
-            appliedHourlyRate: Number(session.appliedHourlyRate) || 0,
+            appliedHourlyRate:
+              session.appliedHourlyRate != null
+                ? Number(session.appliedHourlyRate)
+                : null,
+            isQuickStart: Boolean(session.isQuickStart),
             durationSeconds: 0,
             pauseDurationSeconds: 0,
             billableDurationSeconds: 0,

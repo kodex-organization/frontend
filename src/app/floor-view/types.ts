@@ -12,6 +12,7 @@ export interface FloorViewSession {
   startedAt: string | null;
   expectedEndTime: string | null;
   appliedHourlyRate: number | null;
+  isQuickStart?: boolean;
   durationSeconds: number;
   pauseDurationSeconds: number;
   billableDurationSeconds: number;

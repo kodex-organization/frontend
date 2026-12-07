@@ -206,7 +206,7 @@ function GovernanceContent() {
               {sessions.map((session) => (
                 <option key={session.id} value={session.id}>
                   Table {session.table?.tableNumber ?? "?"} — {session.status} —
-                  {formatRate(session.appliedHourlyRate)}
+                  {formatRate(session.appliedHourlyRate ?? 0)}
                 </option>
               ))}
             </select>

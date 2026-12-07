@@ -24,8 +24,9 @@ function formatRate(table: TableOption) {
     (table as any).currentRate ??
     table.defaultHourlyRate;
 
+  if (rawAmount == null || rawAmount === "") return "Unpriced (Quick Start only)";
   const amount = Number(rawAmount);
-  if (!Number.isFinite(amount)) return "Rate unavailable";
+  if (!Number.isFinite(amount) || amount <= 0) return "Unpriced (Quick Start only)";
   if (!table.currency) return `${amount.toFixed(2)}/hr`;
 
   try {

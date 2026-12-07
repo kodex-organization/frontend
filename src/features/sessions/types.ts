@@ -7,7 +7,7 @@ export interface Customer {
 export interface TableOption {
   id: string;
   tableNumber: string;
-  defaultHourlyRate: number | string;
+  defaultHourlyRate: number | string | null;
   currency?: string | null;
 }
 export interface SessionPause {
@@ -21,7 +21,8 @@ export interface ActiveSession {
   pausedAt?: string | null;
   startedAt: string;
   endedAt: string | null;
-  appliedHourlyRate: number | string;
+  appliedHourlyRate: number | string | null;
+  isQuickStart?: boolean;
   table: TableOption;
   branch: {
     id?: string;
