@@ -7,7 +7,7 @@ export interface Customer {
 export interface TableOption {
   id: string;
   tableNumber: string;
-  defaultHourlyRate: number | string;
+  defaultHourlyRate: number | string | null;
   defaultPerGameRate?: number | string | null;
   perGameRate?: number | string | null;
   currency?: string | null;
@@ -24,6 +24,7 @@ export interface ActiveSession {
   startedAt: string;
   endedAt: string | null;
   appliedHourlyRate: number | string | null;
+  isQuickStart?: boolean;
   appliedPerGameRate?: number | string | null;
   billingType?: "hourly" | "per_game";
   gameCount?: number | null;

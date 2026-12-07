@@ -421,8 +421,12 @@ export default function CatalogPage() {
                   branches.find((branch) => branch.id === table.branchId)?.currency ||
                   selectedCurrency;
 
-                const rate =
-                  (table as any).hourlyRate ?? table.defaultHourlyRate ?? 0;
+                const rawRate =
+                  (table as any).hourlyRate ?? table.defaultHourlyRate;
+                const numericRate =
+                  rawRate != null && rawRate !== "" ? Number(rawRate) : null;
+                const hasValidRate =
+                  numericRate != null && Number.isFinite(numericRate) && numericRate > 0;
 
                 const isOccupied = table.status === "occupied";
 
@@ -440,7 +444,13 @@ export default function CatalogPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-slate-600 font-medium">
-                      {formatCurrency(Number(rate), currency)}/hr
+                      {hasValidRate ? (
+                        `${formatCurrency(numericRate, currency)}/hr`
+                      ) : (
+                        <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
+                          Unpriced · Flexible
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-slate-600 font-medium">
                       {table.defaultPerGameRate != null

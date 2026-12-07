@@ -12,9 +12,11 @@ import { FullPageLoader } from "@/components/ui/loader";
 import { useAuth } from "@/lib/auth/auth-context";
 import { sessionApi } from "@/features/sessions/session-api";
 import { StartSessionModal } from "@/features/sessions/start-session-modal";
+import { QuickStartModal } from "@/features/sessions/quick-start-modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { toast } from "@/lib/toast";
-import { useEffect, useState } from "react";
+import { Zap } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 export function FloorViewDashboard() {
@@ -24,12 +26,23 @@ export function FloorViewDashboard() {
   const searchParams = useSearchParams();
   const selectedBranchId = user?.branchId ?? "";
   const [startSessionModalOpen, setStartSessionModalOpen] = useState(false);
+  const [quickStartModalOpen, setQuickStartModalOpen] = useState(false);
   const [selectedTableIdForStart, setSelectedTableIdForStart] = useState<string | undefined>(undefined);
   const [initialCustomerId, setInitialCustomerId] = useState<string | null>(null);
   const [initialBillingType, setInitialBillingType] = useState<"hourly" | "per_game">("hourly");
   const [initialGameCount, setInitialGameCount] = useState(1);
   const [pendingEndSessionId, setPendingEndSessionId] = useState<string | null>(null);
+  const [endingSessionId, setEndingSessionId] = useState<string | null>(null);
+  const endingSessionRef = useRef(false);
   const [actionLoading, setActionLoading] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("quickStart") === "1") {
+      setQuickStartModalOpen(true);
+    }
+  }, []);
 
   const {
     tables,
@@ -102,24 +115,36 @@ export function FloorViewDashboard() {
   };
 
   const handleConfirmEndSession = async () => {
-    if (!pendingEndSessionId) return;
+    if (!pendingEndSessionId || endingSessionRef.current) return;
     const sessionIdToEnd = pendingEndSessionId;
-    setPendingEndSessionId(null);
+    const endedTable = tables.find(
+      (t) => t.session?.sessionId === sessionIdToEnd,
+    );
+    const wasQuickStart = Boolean(endedTable?.session?.isQuickStart);
+    endingSessionRef.current = true;
+    setEndingSessionId(sessionIdToEnd);
     try {
       setActionLoading(true);
       const result = await sessionApi.action(sessionIdToEnd, "end");
       updateSessionOptimistically(sessionIdToEnd, "ended");
       dismissOvertimeAlert(sessionIdToEnd);
+      setPendingEndSessionId(null);
       if (!isOnline || result.offlineQueued) toast.info("Saved offline. Action queued for sync.");
       else {
         toast.success("Session ended and invoice generated successfully");
+        if (wasQuickStart && result?.invoiceId) {
+          router.push(`/billing/${result.invoiceId}`);
+          return;
+        }
         await fetchData();
       }
       // Open the invoice that was just generated
       navigateTo(router, result.invoiceId ? `/billing/${result.invoiceId}` : "/billing");
     } catch (err: any) {
-      toast.error(err?.message || "Failed to end session");
+      toast.error(err?.message || "Failed to end session. Please try again.");
     } finally {
+      endingSessionRef.current = false;
+      setEndingSessionId(null);
       setActionLoading(false);
     }
   };
@@ -159,14 +184,22 @@ export function FloorViewDashboard() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3 self-end sm:self-auto bg-white p-1.5 rounded-lg border border-slate-200 shadow-sm">
+        <div className="flex items-center gap-2 sm:gap-3 self-end sm:self-auto bg-white p-1.5 rounded-lg border border-slate-200 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setQuickStartModalOpen(true)}
+            className="inline-flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold px-3 py-2 rounded-md transition-colors cursor-pointer"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            Quick Start
+          </button>
           <button
             type="button"
             onClick={() => {
               setSelectedTableIdForStart(undefined);
               setStartSessionModalOpen(true);
             }}
-            className="bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold px-3.5 py-2 rounded-md shadow-sm transition-colors"
+            className="bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold px-3.5 py-2 rounded-md shadow-sm transition-colors cursor-pointer"
           >
             + Start Session
           </button>
@@ -257,11 +290,31 @@ export function FloorViewDashboard() {
               }}
               onPauseSession={handlePause}
               onResumeSession={handleResume}
-              onEndSession={(sessionId) => setPendingEndSessionId(sessionId)}
+              onEndSession={(sessionId) => {
+                if (!endingSessionRef.current) {
+                  setPendingEndSessionId(sessionId);
+                }
+              }}
+              endingSessionId={endingSessionId}
             />
           ))}
         </div>
       )}
+
+      {/* Quick Start Modal */}
+      <QuickStartModal
+        open={quickStartModalOpen}
+        onClose={() => setQuickStartModalOpen(false)}
+        onTableCreated={async () => {
+          if (isOnline) await fetchData();
+        }}
+        onStarted={async (session) => {
+          if (session) {
+            startSessionOptimistically(session);
+          }
+          if (isOnline) await fetchData();
+        }}
+      />
 
       {/* Start Session Modal */}
       <StartSessionModal
@@ -291,11 +344,16 @@ export function FloorViewDashboard() {
         isOpen={Boolean(pendingEndSessionId)}
         title="End Session & Generate Invoice"
         description="Are you sure you want to end this session? The table will be freed immediately and an invoice will be generated."
-        confirmText="End Session"
+        confirmText={endingSessionId ? "Ending…" : "End Session"}
         cancelText="Cancel"
         variant="danger"
+        isLoading={Boolean(endingSessionId)}
         onConfirm={handleConfirmEndSession}
-        onCancel={() => setPendingEndSessionId(null)}
+        onCancel={() => {
+          if (!endingSessionRef.current) {
+            setPendingEndSessionId(null);
+          }
+        }}
       />
     </div>
   );

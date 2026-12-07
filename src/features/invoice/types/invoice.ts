@@ -51,6 +51,13 @@ export interface Invoice {
     id: string;
     startedAt: string | null;
     endedAt: string | null;
+    isQuickStart?: boolean;
+    billingMode?: "hourly" | "per_game" | "manual" | null;
+    appliedHourlyRate?: number | null;
+    quickStartPerGameRate?: number | null;
+    quickStartGameCount?: number | null;
+    quickStartManualAdjustment?: number | null;
+    billableDurationHours?: number | null;
     table: {
       id: string;
       tableNumber: string | null;

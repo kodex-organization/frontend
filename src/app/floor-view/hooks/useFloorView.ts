@@ -179,7 +179,11 @@ export function useFloorView(selectedBranchId?: string) {
             customerName: session.customer?.fullName || "Walk-in",
             startedAt: session.startedAt,
             expectedEndTime: null,
-            appliedHourlyRate: Number(session.appliedHourlyRate) || 0,
+            appliedHourlyRate:
+              session.appliedHourlyRate != null
+                ? Number(session.appliedHourlyRate)
+                : null,
+            isQuickStart: Boolean(session.isQuickStart),
             billingType: session.billingType,
             gameCount: session.gameCount ?? null,
             appliedPerGameRate: Number(session.appliedPerGameRate) || null,

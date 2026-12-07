@@ -334,3 +334,29 @@ export async function voidInvoice(invoiceId: string, payload: VoidInvoicePayload
 
   return res;
 }
+
+export interface QuickStartBillingPayload {
+  billingMode: "hourly" | "per_game" | "manual";
+  hourlyRate?: number;
+  billableHours?: number;
+  perGameRate?: number;
+  gameCount?: number;
+  manualAmount?: number;
+  manualAdjustment?: number;
+  discountAmount?: number;
+  discountReasonCode?: string | null;
+  additionalCharges?: Array<{ label: string; amount: number }>;
+}
+
+export async function updateQuickStartBilling(
+  invoiceId: string,
+  payload: QuickStartBillingPayload,
+) {
+  return apiFetch<InvoiceDetails>(
+    `/billing/invoices/${invoiceId}/quick-start-billing`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+}

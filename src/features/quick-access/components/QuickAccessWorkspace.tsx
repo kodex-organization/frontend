@@ -37,6 +37,7 @@ import {
 import type { QuickAccessItem } from "../types";
 
 const iconMap: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
+  Zap,
   MonitorSmartphone,
   Timer,
   Receipt,

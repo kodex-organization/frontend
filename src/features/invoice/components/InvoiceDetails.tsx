@@ -20,6 +20,7 @@ import InvoicePayments from "./InvoicePayments";
 import RecordPaymentModal from "./RecordPaymentModal";
 import StatusBadge from "./StatusBadge";
 import VoidInvoiceModal from "./VoidInvoiceModal";
+import QuickStartBillingPanel from "./QuickStartBillingPanel";
 import ReportIssueModal from "./ReportIssueModal";
 import SplitPaymentPanel from "@/features/payments/components/SplitPaymentPanel";
 import { customerFormUrl } from "@/features/customers/customer-redirect";
@@ -290,7 +291,7 @@ export default function InvoiceDetails({
 
       {/* --- DUAL TAX COMPARISON CARD FOR OPEN INVOICES --- */}
       {!isFinalized && (
-        <section className="mt-5 rounded-2xl border border-blue-200 bg-blue-50/70 p-4">
+        <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-4">
           <h2 className="text-xs font-bold uppercase tracking-wider text-blue-900">
             💡 Settlement Tax Comparison (PRA Rules)
           </h2>
@@ -325,7 +326,14 @@ export default function InvoiceDetails({
 
       <section className="mt-5 grid gap-4 lg:grid-cols-2">
         <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="font-semibold text-slate-950">Session context</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-semibold text-slate-950">Session context</h2>
+            {invoice.session?.isQuickStart && (
+              <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                Quick Start
+              </span>
+            )}
+          </div>
           <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
             <Detail
               label="Table"
@@ -365,6 +373,22 @@ export default function InvoiceDetails({
           </dl>
         </article>
       </section>
+
+      {invoice.session?.isQuickStart &&
+        !isFinalized &&
+        paymentsList.length === 0 &&
+        userRoles.some((role) =>
+          ["OWNER", "MANAGER", "CASHIER", "ACCOUNTANT"].includes(role),
+        ) && (
+          <QuickStartBillingPanel
+            invoice={invoice}
+            currency={currency}
+            isOnline={isOnline}
+            onUpdated={(updated) => {
+              setInvoice(updated);
+            }}
+          />
+        )}
 
       <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="font-semibold text-slate-950">Amount breakdown</h2>

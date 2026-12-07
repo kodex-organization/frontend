@@ -10,6 +10,7 @@ interface FloorCardProps {
   onPauseSession?: (sessionId: string) => void;
   onResumeSession?: (sessionId: string) => void;
   onEndSession?: (sessionId: string) => void;
+  endingSessionId?: string | null;
 }
 
 function formatAmount(
@@ -49,7 +50,11 @@ export function FloorCard({
   onPauseSession,
   onResumeSession,
   onEndSession,
+  endingSessionId,
 }: FloorCardProps) {
+  const isEnding = Boolean(
+    endingSessionId && table.session?.sessionId === endingSessionId,
+  );
   const timing = useSessionTiming(table.session);
 
   const hasSession = Boolean(table.session);
@@ -235,18 +240,38 @@ export function FloorCard({
     >
       <div>
         {/* Card Header */}
-        <div className="flex justify-between items-center mb-4">
-          <div className="flex items-center gap-2.5">
+        <div className="flex justify-between items-center gap-2 mb-4">
+          <div className="flex items-center gap-2.5 min-w-0">
             {statusIcon}
-            <h3 className="font-semibold text-base text-slate-800 tracking-tight">
+            <h3 className="font-semibold text-base text-slate-800 tracking-tight truncate">
               Table {table.tableNumber || "N/A"}
             </h3>
           </div>
-          <span
-            className={`text-xs px-2.5 py-1 rounded-md font-bold border tracking-wide uppercase text-[10px] ${badgeStyle}`}
-          >
-            {badgeText}
-          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {hasSession && table.session?.isQuickStart && (
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md font-bold border tracking-wide uppercase text-[10px] bg-indigo-50 text-indigo-700 border-indigo-200">
+                <svg
+                  className="w-3 h-3"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2.2}
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M13 10V3L4 14h7v7l9-11h-7z"
+                  />
+                </svg>
+                Quick Start
+              </span>
+            )}
+            <span
+              className={`text-xs px-2.5 py-1 rounded-md font-bold border tracking-wide uppercase text-[10px] ${badgeStyle}`}
+            >
+              {badgeText}
+            </span>
+          </div>
         </div>
 
         {/* Card Body Metrics */}
@@ -363,29 +388,41 @@ export function FloorCard({
               <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
                 Rate:
               </span>
-              <span className="text-xs font-bold text-slate-800">
-                {formatAmount(
-                  table.session.billingType === "per_game" && table.session.appliedPerGameRate
-                    ? table.session.appliedPerGameRate
-                    : table.session.appliedHourlyRate,
-                  table.currency,
-                )}
-                <span className="text-[10px] text-slate-400 font-normal">
-                  {table.session.billingType === "per_game" ? "/game" : "/hr"}
+              {table.session.isQuickStart && table.session.appliedHourlyRate == null ? (
+                <span className="text-xs font-semibold text-indigo-700">
+                  Set at billing
                 </span>
-              </span>
+              ) : (
+                <span className="text-xs font-bold text-slate-800">
+                  {formatAmount(
+                    table.session.billingType === "per_game" && table.session.appliedPerGameRate
+                      ? table.session.appliedPerGameRate
+                      : table.session.appliedHourlyRate,
+                    table.currency,
+                  )}
+                  <span className="text-[10px] text-slate-400 font-normal">
+                    {table.session.billingType === "per_game" ? "/game" : "/hr"}
+                  </span>
+                </span>
+              )}
             </div>
 
             <div className="text-right shrink-0">
               <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Current charge
               </span>
-              <span className="text-xs font-bold text-slate-800">
-                {formatAmount(
-                  currentCharge,
-                  table.currency,
-                )}
-              </span>
+              {table.session.isQuickStart && table.session.appliedHourlyRate == null ? (
+                <span className="text-xs font-semibold text-indigo-700">
+                  Pending billing
+                </span>
+              ) : (
+                <span className="text-xs font-bold text-slate-800">
+                  {formatAmount(
+                    currentCharge,
+                    table.currency,
+                  )}
+                </span>
+              )}
             </div>
 
             {isOvertime && (
@@ -421,10 +458,11 @@ export function FloorCard({
             {onEndSession && (
               <button
                 type="button"
+                disabled={isEnding}
                 onClick={() => onEndSession(table.session!.sessionId)}
-                className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3 py-1 rounded-md transition-colors shadow-sm cursor-pointer"
+                className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3 py-1 rounded-md transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                End Session
+                {isEnding ? "Ending…" : "End Session"}
               </button>
             )}
           </div>

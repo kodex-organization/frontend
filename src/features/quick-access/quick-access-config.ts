@@ -46,6 +46,19 @@ export const QUICK_ACCESS_CATEGORIES: Record<QuickAccessCategory, QuickAccessCat
 export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
   // ── Operations ──────────────────────────────────────────────
   {
+    id: "quick-start",
+    title: "Quick Start Game",
+    titleUrdu: "فوری گیم شروع کریں",
+    description: "Pick an available table or add one instantly to start a game with flexible billing",
+    descriptionUrdu: "دستیاب ٹیبل منتخب کریں یا نیا ٹیبل شامل کر کے فوری گیم شروع کریں",
+    href: "/floor-view?quickStart=1",
+    iconName: "Zap",
+    category: "operations",
+    allowedRoles: ["OWNER", "MANAGER", "CASHIER"],
+    badge: "Fast",
+    badgeUrdu: "فوری",
+  },
+  {
     id: "floor-view",
     title: "Live Floor View",
     titleUrdu: "لائیو فلور ویو",
