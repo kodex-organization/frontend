@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/lib/auth/auth-context";
 import { useOnlineStatus } from "@/lib/connectivity/online-status";
@@ -13,6 +13,7 @@ export function useInvoice(id: string) {
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const loadedIdRef = useRef<string | null>(null);
 
   const fetchInvoice = useCallback(async () => {
     if (authLoading) return;
@@ -28,13 +29,17 @@ export function useInvoice(id: string) {
       return;
     }
 
-    // When offline, invoiceService loads from offlineDB.cachedInvoices automatically
-
-    setLoading(true);
+    // Only show full-page skeleton on initial load for this invoice ID;
+    // subsequent refreshes update in-place without blanking the page.
+    if (loadedIdRef.current !== id) {
+      setLoading(true);
+    }
     setError(null);
 
     try {
-      setInvoice(await invoiceService.getInvoice(id));
+      const next = await invoiceService.getInvoice(id);
+      loadedIdRef.current = id;
+      setInvoice(next);
     } catch (requestError) {
       setError(
         requestError instanceof Error

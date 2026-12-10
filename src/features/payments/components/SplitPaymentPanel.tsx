@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { navigateTo } from "@/lib/connectivity/offline-navigation";
 import { toast } from "react-toastify";
 import { formatCurrency } from "@/features/invoice/utils/formatCurrency";
+import type { Invoice } from "@/features/invoice/types/invoice";
 import { apiFetch } from "@/lib/api/client";
 import { isAppOffline } from "@/lib/connectivity/online-status";
 import { isNetworkFailure } from "@/lib/sync/offline-reference-cache";
@@ -26,7 +27,7 @@ export default function SplitPaymentPanel({
   invoiceId: string;
   standardTotal: number;
   cardTotal: number;
-  onSuccess: () => void;
+  onSuccess: (updatedInvoice?: Invoice) => void;
   isCustomerBlocked?: boolean;
   hasCustomer: boolean;
   currency: string;
@@ -95,16 +96,19 @@ export default function SplitPaymentPanel({
         return;
       }
 
-      await apiFetch(`/billing/invoices/${encodeURIComponent(invoiceId)}/payments`, {
-        method: "POST",
-        body: JSON.stringify({
-          tenders,
-          ...(!hasCustomer && linkedCustomerId ? { customerId: linkedCustomerId } : {}),
-        }),
-      });
+      const updatedInvoice = await apiFetch<Invoice>(
+        `/billing/invoices/${encodeURIComponent(invoiceId)}/payments`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            tenders,
+            ...(!hasCustomer && linkedCustomerId ? { customerId: linkedCustomerId } : {}),
+          }),
+        },
+      );
 
       toast.success("Payment settled successfully!");
-      onSuccess();
+      onSuccess(updatedInvoice);
     } catch (err: any) {
       if (isNetworkFailure(err)) {
         await saveOffline();
