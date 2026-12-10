@@ -61,6 +61,10 @@ export default function CustomersPage() {
   const [formError, setFormError] = useState<string | null>(null);
   // Set when another screen sent the user here to add a customer and come back
   const [returnTo, setReturnTo] = useState<string | null>(null);
+  const [modalMode, setModalMode] = useState<"select" | "register">("register");
+  const [modalSearchQuery, setModalSearchQuery] = useState("");
+  const [modalSearchResults, setModalSearchResults] = useState<Customer[]>([]);
+  const [modalSearchLoading, setModalSearchLoading] = useState(false);
   const openedFromRedirect = useRef(false);
   const customerReturnToKey = "cuecloud_customer_return_to";
   const deleteInFlight = useRef(false);
@@ -130,6 +134,43 @@ export default function CustomersPage() {
     void loadBranches();
   }, [loadAvailableTags, loadBranches]);
 
+  useEffect(() => {
+    if (!customerModalOpen || editingCustomer || modalMode !== "select") return;
+    let cancelled = false;
+    setModalSearchLoading(true);
+    const timer = setTimeout(() => {
+      void customerApi
+        .search(modalSearchQuery.trim(), 25, true)
+        .then((results) => {
+          if (!cancelled) {
+            setModalSearchResults(
+              results.filter((c) => !deletedCustomerIds.current.has(c.id)),
+            );
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setModalSearchResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setModalSearchLoading(false);
+        });
+    }, 200);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [customerModalOpen, editingCustomer, modalMode, modalSearchQuery]);
+
+  const handleSelectExistingCustomer = (customer: Customer) => {
+    const redirectReturnTo =
+      returnTo || sessionStorage.getItem(customerReturnToKey);
+    if (!redirectReturnTo) return;
+    sessionStorage.removeItem(customerReturnToKey);
+    toast.success(`Selected ${customer.fullName || customer.phone || "customer"}.`);
+    navigateTo(router, withCustomerId(redirectReturnTo, customer.id));
+  };
+
   const resetForm = () => {
     setForm({
       fullName: "",
@@ -140,12 +181,17 @@ export default function CustomersPage() {
     });
     setFormError(null);
     setEditingCustomer(null);
+    setModalSearchQuery("");
+    setModalMode("register");
     setCustomerModalOpen(false);
   };
 
-  const openCreateModal = () => {
+  const openCreateModal = (initialMode: "select" | "register" = "register") => {
+    const resolvedMode: "select" | "register" =
+      initialMode === "select" ? "select" : "register";
     resetForm();
     setFormError(null);
+    setModalMode(resolvedMode);
     if (isCashier && user?.branchId) {
       setForm((prev) => ({ ...prev, branchId: user.branchId }));
     }
@@ -181,7 +227,7 @@ export default function CustomersPage() {
     if (redirectReturnTo) {
       sessionStorage.setItem(customerReturnToKey, redirectReturnTo);
     }
-    openCreateModal();
+    openCreateModal(redirectReturnTo ? "select" : "register");
     // Do not let a browser refresh reopen the redirect flow. The return path
     // is already held in state and is still used after the customer is saved.
     window.history.replaceState(window.history.state, "", "/customers");
@@ -357,7 +403,7 @@ export default function CustomersPage() {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={openCreateModal}
+            onClick={() => openCreateModal("register")}
             className="inline-flex items-center gap-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold px-4 py-2.5 rounded-xl shadow-sm transition-all"
           >
             <UserPlus className="w-4 h-4" />
@@ -613,12 +659,18 @@ export default function CustomersPage() {
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
-                  {editingCustomer ? "Edit Customer Profile" : "Register New Customer"}
+                  {editingCustomer
+                    ? "Edit Customer Profile"
+                    : returnTo
+                      ? "Select or Register Customer"
+                      : "Register New Customer"}
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
                   {editingCustomer
                     ? "Update contact information, branch access & tag"
-                    : "Choose one branch or make the customer available to all"}
+                    : returnTo && modalMode === "select"
+                      ? "Search for an existing registered customer or switch to register a new one"
+                      : "Choose one branch or make the customer available to all"}
                 </p>
               </div>
               <button
@@ -630,6 +682,133 @@ export default function CustomersPage() {
               </button>
             </div>
 
+            {!editingCustomer && returnTo && (
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setModalMode("select")}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                    modalMode === "select"
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  Select Existing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModalMode("register")}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                    modalMode === "register"
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  Register New
+                </button>
+              </div>
+            )}
+
+            {!editingCustomer && returnTo && modalMode === "select" ? (
+              <div className="space-y-4">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={modalSearchQuery}
+                    onChange={(e) => setModalSearchQuery(e.target.value)}
+                    placeholder="Search by name, phone, or CNIC..."
+                    autoFocus
+                    className="w-full rounded-xl border border-slate-300 bg-white pl-10 pr-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+                  />
+                </div>
+
+                <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200">
+                  {modalSearchLoading ? (
+                    <div className="p-6 text-center text-xs text-slate-500">
+                      Searching customers…
+                    </div>
+                  ) : modalSearchResults.length === 0 ? (
+                    <div className="p-6 text-center space-y-2">
+                      <p className="text-sm font-medium text-slate-700">
+                        No matching customers found
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Register a new customer if they are not in the system yet.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmed = modalSearchQuery.trim();
+                          if (trimmed && /^\+?\d[\d\s-]{5,}$/.test(trimmed)) {
+                            setForm((prev) => ({ ...prev, phone: trimmed }));
+                          } else if (trimmed) {
+                            setForm((prev) => ({ ...prev, fullName: trimmed }));
+                          }
+                          setModalMode("register");
+                        }}
+                        className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-transparent px-3 py-1.5 text-xs font-semibold text-brand-700 hover:border-slate-400 cursor-pointer"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        Register New Customer
+                      </button>
+                    </div>
+                  ) : (
+                    modalSearchResults.map((customer) => {
+                      const isBlocked = customer.tagAssignments?.some(
+                        (a) => a.tag?.name?.toLowerCase() === "blocked",
+                      );
+                      return (
+                        <div
+                          key={customer.id}
+                          className="flex items-center justify-between gap-3 px-3.5 py-3 hover:bg-slate-50 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-semibold text-slate-900 truncate">
+                                {customer.fullName || "Unnamed Customer"}
+                              </p>
+                              {isBlocked && (
+                                <span className="rounded bg-rose-50 border border-rose-200 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-700">
+                                  Blocked
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5 truncate">
+                              {customer.phone || "No phone"}
+                              {customer.cnic ? ` · CNIC: ${customer.cnic}` : ""}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isBlocked}
+                            onClick={() => handleSelectExistingCustomer(customer)}
+                            className="shrink-0 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            {isBlocked ? "Restricted" : "Select"}
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setModalMode("register")}
+                    className="text-xs font-semibold text-brand-700 hover:text-brand-800 cursor-pointer"
+                  >
+                    + Register a new customer instead
+                  </button>
+                  <Button type="button" variant="secondary" size="sm" onClick={resetForm}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : (
             <form onSubmit={handleSubmitCustomer} className="space-y-4">
               {formError && (
                 <div
@@ -722,6 +901,7 @@ export default function CustomersPage() {
                 </Button>
               </div>
             </form>
+            )}
           </div>
         </div>
       )}

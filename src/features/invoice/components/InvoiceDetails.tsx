@@ -416,7 +416,13 @@ export default function InvoiceDetails({
               cardTotal={cardTotal}
               concessionTaxPercent={concessionTaxRatePercent}
               currency={currency}
-              onSuccess={() => void refresh()}
+              onSuccess={(updatedInvoice) => {
+                if (updatedInvoice) {
+                  setInvoice(updatedInvoice);
+                } else {
+                  void refresh();
+                }
+              }}
               isCustomerBlocked={Boolean(invoice.customer?.isBlocked)}
               hasCustomer={Boolean(invoice.customer?.id)}
               linkedCustomerId={linkedCustomerId}
